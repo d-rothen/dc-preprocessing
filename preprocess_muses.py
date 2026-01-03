@@ -92,6 +92,8 @@ def extrinsics_to_matrix(extrinsics):
         return mat
     if isinstance(extrinsics, dict) and "matrix" in extrinsics:
         return ensure_matrix(extrinsics["matrix"], (4, 4))
+    if isinstance(extrinsics, dict):
+        return None
     return ensure_matrix(extrinsics, (4, 4))
 
 
@@ -107,10 +109,15 @@ def invert_transform(mat):
 
 
 def ensure_matrix(value, shape):
-    arr = np.array(value, dtype=np.float64)
+    if value is None:
+        return None
+    try:
+        arr = np.array(value, dtype=np.float64)
+    except (TypeError, ValueError):
+        return None
     if arr.shape == shape:
         return arr
-    if arr.size == shape[0] * shape[1]:
+    if arr.ndim == 1 and arr.size == shape[0] * shape[1]:
         return arr.reshape(shape)
     return None
 
@@ -168,6 +175,15 @@ def extract_intrinsics(calib):
     if "intrinsics" in calib:
         intr = calib["intrinsics"]
         if isinstance(intr, dict):
+            if "rgb" in intr and isinstance(intr["rgb"], dict):
+                mat = ensure_matrix(intr["rgb"].get("K"), (3, 3))
+                if mat is not None:
+                    return mat
+            for value in intr.values():
+                if isinstance(value, dict) and "K" in value:
+                    mat = ensure_matrix(value.get("K"), (3, 3))
+                    if mat is not None:
+                        return mat
             mat = build_intrinsic_from_dict(intr)
             if mat is not None:
                 return mat
@@ -200,6 +216,24 @@ def extract_extrinsics(calib):
         if key not in calib:
             continue
         val = calib[key]
+        if key == "extrinsics" and isinstance(val, dict):
+            for name in (
+                "lidar2rgb",
+                "lidar_to_rgb",
+                "lidar2camera",
+                "lidar2cam",
+                "lidar_to_camera",
+                "lidar_to_cam",
+            ):
+                if name in val:
+                    mat = ensure_matrix(val[name], (4, 4))
+                    if mat is not None:
+                        return mat
+            if "lidar2event" in val and "event2rgb" in val:
+                lidar2event = ensure_matrix(val["lidar2event"], (4, 4))
+                event2rgb = ensure_matrix(val["event2rgb"], (4, 4))
+                if lidar2event is not None and event2rgb is not None:
+                    return event2rgb @ lidar2event
         if key == "extrinsics" and isinstance(val, list) and "names" in calib:
             cam_idx = choose_camera_index(calib["names"])
             lidar_idx = choose_lidar_index(calib["names"])
